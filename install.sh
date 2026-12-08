@@ -41,7 +41,9 @@ install_gnome() {
 
 setup_repositories() {
   echo "Configurando repositórios de terceiros..."
-  bash "$REPO_DIR/repositories/third-party/nvidia.sh"
+  if [[ "${1:-with-nvidia}" != "without-nvidia" ]]; then
+    bash "$REPO_DIR/repositories/third-party/nvidia.sh"
+  fi
   bash "$REPO_DIR/repositories/third-party/google-chrome.sh"
   bash "$REPO_DIR/repositories/third-party/vscode.sh"
   bash "$REPO_DIR/repositories/third-party/chatgpt.sh"
@@ -49,7 +51,7 @@ setup_repositories() {
 }
 
 install_third_party_rpm() {
-  setup_repositories
+  setup_repositories "$@"
   echo "Instalando aplicativos RPM de terceiros..."
   install_manifest "$REPO_DIR/packages/rpm/third-party-apps.txt"
 }
@@ -82,6 +84,14 @@ install_flatpaks() {
   install_flatpak_manifest "$REPO_DIR/packages/flatpak/third-party-apps.txt"
 }
 
+install_minipc() {
+  install_gnome
+  install_third_party_rpm without-nvidia
+  dnf -y install podman
+  setup_flathub
+  install_flatpak_manifest "$REPO_DIR/packages/flatpak/minipc.txt"
+}
+
 install_nvidia() {
   bash "$REPO_DIR/scripts/install-nvidia.sh"
 }
@@ -112,6 +122,7 @@ Ações:
   repos        Configura NVIDIA (Workstation), Chrome, VS Code e ChatGPT
   apps         Instala Chrome, VS Code e ChatGPT via RPM
   flatpaks     Instala Calculadora/Agenda GNOME e aplicativos conhecidos via Flathub
+  minipc       Instala GNOME mínimo, Chrome, VS Code, ChatGPT, Podman, Steam e Heroic
   icons        Instala e ativa o tema de ícones LinuxMidnight
   settings     Aplica as preferências pessoais do GNOME
   personalize  Instala LinuxMidnight e aplica as preferências do GNOME
@@ -131,6 +142,7 @@ case "$action" in
   repos) setup_repositories ;;
   apps) install_third_party_rpm ;;
   flatpaks) install_flatpaks ;;
+  minipc) install_minipc ;;
   icons) install_icons ;;
   settings) configure_gnome ;;
   personalize) personalize_gnome ;;

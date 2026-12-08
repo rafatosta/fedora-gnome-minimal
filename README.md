@@ -128,6 +128,16 @@ sudo ./install.sh apps
 sudo ./install.sh flatpaks
 ```
 
+### Perfil Mini PC
+
+```bash
+sudo ./install.sh minipc
+```
+
+Instala o GNOME mínimo, configura os repositórios de Chrome, VS Code e ChatGPT e instala esses três aplicativos RPM, além do Podman. Configura o Flathub e instala somente Steam e Heroic Games Launcher via Flatpak (além das dependências necessárias).
+
+Não configura o repositório NVIDIA, não instala KDE, não aplica personalizações e não altera o boot. Os demais perfis permanecem inalterados.
+
 ### NVIDIA + Secure Boot
 
 A instalação do driver NVIDIA é uma etapa separada e **não faz parte de `all`**:
