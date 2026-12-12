@@ -111,12 +111,21 @@ configure_minipc_gaming() {
     return 0
   fi
   home="$(getent passwd "$user" | cut -d: -f6)"
-  runuser -u "$user" -- mkdir -p "$home/.config/autostart"
-  runuser -u "$user" -- tee "$home/.config/autostart/minipc-steam.desktop" >/dev/null <<'EOF'
+  runuser -u "$user" -- mkdir -p "$home/.config/autostart" "$home/.local/bin"
+  runuser -u "$user" -- tee "$home/.local/bin/minipc-steam" >/dev/null <<'LAUNCHER'
+#!/usr/bin/env bash
+# Keep native Big Picture available if the compositor fails.
+if command -v gamescope >/dev/null 2>&1; then
+  gamescope -f -- flatpak run com.valvesoftware.Steam -gamepadui && exit 0
+fi
+exec flatpak run com.valvesoftware.Steam -gamepadui
+LAUNCHER
+  runuser -u "$user" -- chmod +x "$home/.local/bin/minipc-steam"
+  runuser -u "$user" -- tee "$home/.config/autostart/minipc-steam.desktop" >/dev/null <<EOF
 [Desktop Entry]
 Type=Application
 Name=Steam Big Picture
-Exec=flatpak run com.valvesoftware.Steam -gamepadui
+Exec="$home/.local/bin/minipc-steam"
 Terminal=false
 OnlyShowIn=GNOME;
 X-GNOME-Autostart-enabled=true
@@ -136,7 +145,7 @@ EOF
   if rpm -q gnome-shell-extension-no-overview >/dev/null 2>&1; then
     "${session[@]}" gnome-extensions enable no-overview@fthx || echo "Ative a extensão No overview após entrar novamente no GNOME." >&2
   fi
-  echo "Big Picture configurado para o próximo login. Gamescope disponível para testes; não é imposto aos jogos."
+  echo "Big Picture com Gamescope configurado para o próximo login."
 }
 
 install_minipc() {
@@ -146,6 +155,7 @@ install_minipc() {
   setup_flathub
   install_flatpak_manifest "$REPO_DIR/packages/flatpak/minipc.txt"
   configure_minipc_gaming
+  configure_boot
 }
 
 install_nvidia() {
@@ -178,7 +188,7 @@ Ações:
   repos        Configura NVIDIA (Workstation), Chrome, VS Code e ChatGPT
   apps         Instala Chrome, VS Code e ChatGPT via RPM
   flatpaks     Instala Calculadora/Agenda GNOME e aplicativos conhecidos via Flathub
-  minipc       Instala GNOME mínimo, aplicativos, otimizações Intel e Steam Big Picture
+  minipc       Instala GNOME mínimo, aplicativos, otimizações Intel, Gamescope, Big Picture e boot imediato
   icons        Instala e ativa o tema de ícones LinuxMidnight
   settings     Aplica as preferências pessoais do GNOME
   personalize  Instala LinuxMidnight e aplica as preferências do GNOME
