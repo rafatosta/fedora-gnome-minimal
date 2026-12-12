@@ -114,13 +114,54 @@ configure_minipc_gaming() {
   runuser -u "$user" -- mkdir -p "$home/.config/autostart" "$home/.local/bin"
   runuser -u "$user" -- tee "$home/.local/bin/minipc-steam" >/dev/null <<'LAUNCHER'
 #!/usr/bin/env bash
-# Keep native Big Picture available if the compositor fails.
-if command -v gamescope >/dev/null 2>&1; then
-  gamescope -f -- flatpak run com.valvesoftware.Steam -gamepadui && exit 0
+set -u
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/minipc"
+mkdir -p "$state_dir"
+exec 9>"$state_dir/steam.lock"
+flock -n 9 || exit 0
+exec >>"$state_dir/steam.log" 2>&1
+echo "=== $(date -Is) ==="
+
+# Wait for the GNOME compositor and its display socket.
+for ((i=0; i<30; i++)); do
+  if [[ -n "${WAYLAND_DISPLAY:-}" && -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$WAYLAND_DISPLAY" ]] ||
+     [[ -n "${DISPLAY:-}" && "${XDG_SESSION_TYPE:-}" != wayland ]]; then
+    break
+  fi
+  sleep 1
+done
+sleep 3
+
+steam_running() {
+  flatpak ps --columns=application | grep -Fxq com.valvesoftware.Steam
+}
+if steam_running; then
+  echo "Steam already running; skipping duplicate launch."
+  exit 0
 fi
+
+if command -v gamescope >/dev/null 2>&1; then
+  echo "Starting Gamescope with default backend."
+  gamescope -f -- flatpak run com.valvesoftware.Steam -gamepadui
+  status=$?
+  echo "Gamescope exited with status $status."
+  (( status == 0 )) && exit 0
+  if steam_running; then
+    echo "Steam still running; skipping duplicate fallback."
+    exit 0
+  fi
+fi
+echo "Starting native Big Picture fallback."
 exec flatpak run com.valvesoftware.Steam -gamepadui
 LAUNCHER
   runuser -u "$user" -- chmod +x "$home/.local/bin/minipc-steam"
+  # Disable Steam’s own autostart entry to avoid racing our launcher.
+  runuser -u "$user" -- tee "$home/.config/autostart/steam.desktop" >/dev/null <<'STEAM_DISABLED'
+[Desktop Entry]
+Type=Application
+Name=Steam
+Hidden=true
+STEAM_DISABLED
   runuser -u "$user" -- tee "$home/.config/autostart/minipc-steam.desktop" >/dev/null <<EOF
 [Desktop Entry]
 Type=Application
