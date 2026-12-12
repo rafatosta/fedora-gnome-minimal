@@ -84,12 +84,68 @@ install_flatpaks() {
   install_flatpak_manifest "$REPO_DIR/packages/flatpak/third-party-apps.txt"
 }
 
+configure_minipc_gaming() {
+  local package user home release
+  release="$(rpm -E %fedora)"
+
+  echo "Configurando RPM Fusion..."
+  for package in free nonfree; do
+    if ! rpm -q "rpmfusion-${package}-release" >/dev/null 2>&1; then
+      dnf -y install "https://mirrors.rpmfusion.org/${package}/fedora/rpmfusion-${package}-release-${release}.noarch.rpm" || echo "Aviso: RPM Fusion ${package} indisponível." >&2
+    fi
+  done
+
+  echo "Instalando ferramentas gráficas e de jogos..."
+  dnf -y install mesa-dri-drivers mesa-vulkan-drivers
+  for package in vulkan-tools glx-utils intel-gpu-tools intel-media-driver libva-utils libavcodec-freeworld gamemode mangohud gamescope thermald gnome-shell-extension-no-overview; do
+    dnf -y install "$package" || echo "Aviso: pacote opcional indisponível: $package" >&2
+  done
+  systemctl enable --now fstrim.timer || true
+  if rpm -q thermald >/dev/null 2>&1; then
+    systemctl enable --now thermald.service || true
+  fi
+
+  user="${SUDO_USER:-}"
+  if [[ -z "$user" || "$user" == root ]]; then
+    echo "Execute via sudo a partir do usuário desktop para configurar o Big Picture." >&2
+    return 0
+  fi
+  home="$(getent passwd "$user" | cut -d: -f6)"
+  runuser -u "$user" -- mkdir -p "$home/.config/autostart"
+  runuser -u "$user" -- tee "$home/.config/autostart/minipc-steam.desktop" >/dev/null <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Steam Big Picture
+Exec=flatpak run com.valvesoftware.Steam -gamepadui
+Terminal=false
+OnlyShowIn=GNOME;
+X-GNOME-Autostart-enabled=true
+EOF
+
+  # Apply settings in the desktop user's context, never as root.
+  local -a session=(runuser -u "$user" -- env "HOME=$home")
+  local uid
+  uid="$(id -u "$user")"
+  if [[ -S "/run/user/$uid/bus" ]]; then
+    session+=("XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus")
+  else
+    session+=(dbus-run-session --)
+  fi
+  "${session[@]}" gsettings set org.gnome.desktop.interface enable-animations false || true
+  "${session[@]}" gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 'nothing' || true
+  if rpm -q gnome-shell-extension-no-overview >/dev/null 2>&1; then
+    "${session[@]}" gnome-extensions enable no-overview@fthx || echo "Ative a extensão No overview após entrar novamente no GNOME." >&2
+  fi
+  echo "Big Picture configurado para o próximo login. Gamescope disponível para testes; não é imposto aos jogos."
+}
+
 install_minipc() {
   install_gnome
   install_third_party_rpm without-nvidia
   dnf -y install podman
   setup_flathub
   install_flatpak_manifest "$REPO_DIR/packages/flatpak/minipc.txt"
+  configure_minipc_gaming
 }
 
 install_nvidia() {
@@ -122,7 +178,7 @@ Ações:
   repos        Configura NVIDIA (Workstation), Chrome, VS Code e ChatGPT
   apps         Instala Chrome, VS Code e ChatGPT via RPM
   flatpaks     Instala Calculadora/Agenda GNOME e aplicativos conhecidos via Flathub
-  minipc       Instala GNOME mínimo, Chrome, VS Code, ChatGPT, Podman, Steam e Heroic
+  minipc       Instala GNOME mínimo, aplicativos, otimizações Intel e Steam Big Picture
   icons        Instala e ativa o tema de ícones LinuxMidnight
   settings     Aplica as preferências pessoais do GNOME
   personalize  Instala LinuxMidnight e aplica as preferências do GNOME
