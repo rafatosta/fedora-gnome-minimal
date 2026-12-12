@@ -136,7 +136,9 @@ sudo ./install.sh minipc
 
 Instala o GNOME mínimo, configura os repositórios de Chrome, VS Code e ChatGPT e instala esses três aplicativos RPM, além do Podman. Configura o Flathub e instala somente Steam e Heroic Games Launcher via Flatpak (além das dependências necessárias).
 
-Não configura o repositório NVIDIA, não instala KDE, não aplica personalizações e não altera o boot. Os demais perfis permanecem inalterados.
+O perfil também habilita RPM Fusion, instala ferramentas Mesa/Vulkan, aceleração de vídeo Intel, GameMode, MangoHud, Gamescope e Thermald quando disponíveis, e habilita o TRIM periódico. Configura o autostart da Steam Flatpak em Big Picture para o usuário que executa sudo, desativa animações e suspensão na tomada e tenta habilitar a extensão No Overview quando disponível. Gamescope não é imposto aos jogos; integrações Flatpak podem exigir extensões de runtime adicionais.
+
+Não configura NVIDIA, não instala KDE, não altera o login automático nem o boot. Os demais perfis permanecem inalterados. Execute novamente o mesmo comando para reaplicar o perfil. Pacotes opcionais indisponíveis geram avisos.
 
 ### NVIDIA + Secure Boot
 
