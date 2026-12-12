@@ -1,3 +1,4 @@
 # Aplicativos Flatpak do perfil Mini PC.
 com.valvesoftware.Steam
 com.heroicgameslauncher.hgl
+com.valvesoftware.SteamLink
