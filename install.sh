@@ -141,8 +141,8 @@ if steam_running; then
 fi
 
 if command -v gamescope >/dev/null 2>&1; then
-  echo "Starting Gamescope with default backend, 540p to 720p linear scaling and 60 Hz."
-  gamescope -w 960 -h 540 -W 1280 -H 720 -F linear -r 60 -f -- flatpak run com.valvesoftware.Steam -gamepadui
+  echo "Starting Gamescope with default resolution and scaling settings."
+  gamescope -f -- flatpak run com.valvesoftware.Steam -gamepadui
   status=$?
   echo "Gamescope exited with status $status."
   (( status == 0 )) && exit 0
