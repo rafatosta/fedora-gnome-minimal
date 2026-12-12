@@ -140,6 +140,10 @@ if steam_running; then
   exit 0
 fi
 
+if [[ -f "$HOME/.local/share/minipc/horizon-steam.py" ]]; then
+  python3 "$HOME/.local/share/minipc/horizon-steam.py" || echo "Horizon shortcut registration failed."
+fi
+
 if command -v gamescope >/dev/null 2>&1; then
   echo "Starting Gamescope with default resolution and scaling settings."
   gamescope -f -- flatpak run com.valvesoftware.Steam -gamepadui
@@ -197,7 +201,7 @@ install_horizon() (
   [[ "$(uname -m)" == x86_64 ]] || { echo "Horizon: arquitetura não suportada." >&2; exit 1; }
   home="$(getent passwd "$user" | cut -d: -f6)"
   [[ -n "$home" ]] || exit 1
-  dnf -y install curl jq tar gzip coreutils
+  dnf -y install curl jq tar gzip coreutils python3
   runuser -u "$user" -- env HOME="$home" bash -s <<'HORIZON'
 set -euo pipefail
 tmp="$(mktemp -d)"
@@ -205,7 +209,32 @@ trap 'rm -rf "$tmp"' EXIT
 asset=horizon-launcher-linux-x86_64.tar.gz
 curl -fsSL --retry 3 'https://api.github.com/repos/horizon-rust/horizon/releases?per_page=100' > "$tmp/releases.json"
 jq -er --arg asset "$asset" '[.[] | select(.draft == false and .prerelease == false and (.tag_name | startswith("launcher@"))) | .assets[] | select(.name == $asset)] | first | [.browser_download_url, .digest] | @tsv' "$tmp/releases.json" > "$tmp/asset"
-IFS=
+IFS=$'\t' read -r url digest < "$tmp/asset"
+[[ "$url" == https://github.com/horizon-rust/horizon/releases/download/* && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+curl -fsSL --retry 3 "$url" -o "$tmp/$asset"
+printf '%s  %s\n' "${digest#sha256:}" "$tmp/$asset" | sha256sum --check
+mkdir "$tmp/extracted"
+tar -xzf "$tmp/$asset" -C "$tmp/extracted" --no-same-owner
+binary="$(find "$tmp/extracted" -type f -name horizon-launcher -print -quit)"
+[[ -n "$binary" && -x "$binary" ]]
+mkdir -p "$HOME/.local/bin" "${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+install -m 755 "$binary" "$HOME/.local/bin/horizon-launcher.new"
+mv -f "$HOME/.local/bin/horizon-launcher.new" "$HOME/.local/bin/horizon-launcher"
+cat > "${XDG_DATA_HOME:-$HOME/.local/share}/applications/horizon-launcher.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Horizon
+Exec="$HOME/.local/bin/horizon-launcher"
+Terminal=false
+Categories=Game;
+EOF
+HORIZON
+  runuser -u "$user" -- env HOME="$home" python3 "$REPO_DIR/scripts/horizon-steam.py"
+  runuser -u "$user" -- mkdir -p "$home/.local/share/minipc"
+  runuser -u "$user" -- install -m 644 "$REPO_DIR/scripts/horizon-steam.py" "$home/.local/share/minipc/horizon-steam.py"
+)
+
+install_minipc() {
   install_gnome
   install_third_party_rpm without-nvidia
   dnf -y install podman
@@ -247,7 +276,7 @@ Ações:
   apps         Instala Chrome, VS Code e ChatGPT via RPM
   flatpaks     Instala Calculadora/Agenda GNOME e aplicativos conhecidos via Flathub
   minipc       Instala GNOME mínimo, aplicativos, otimizações Intel, Gamescope, Big Picture e boot imediato
-  horizon      Instala ou atualiza o Horizon para o usuário desktop
+  horizon      Instala ou atualiza Horizon e cadastra na Steam
   icons        Instala e ativa o tema de ícones LinuxMidnight
   settings     Aplica as preferências pessoais do GNOME
   personalize  Instala LinuxMidnight e aplica as preferências do GNOME
@@ -269,107 +298,6 @@ case "$action" in
   flatpaks) install_flatpaks ;;
   minipc) install_minipc ;;
   horizon) install_horizon ;;
-  icons) install_icons ;;
-  settings) configure_gnome ;;
-  personalize) personalize_gnome ;;
-  nvidia) install_nvidia ;;
-  boot) configure_boot ;;
-  all)
-    install_gnome
-    install_third_party_rpm
-    install_flatpaks
-    personalize_gnome
-    ;;
-  help|-h|--help) show_help ;;
-  *)
-    echo "Ação desconhecida: $action" >&2
-    show_help >&2
-    exit 2
-    ;;
-esac
-\t' read -r url digest < "$tmp/asset"
-[[ "$url" == https://github.com/horizon-rust/horizon/releases/download/* && "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-curl -fsSL --retry 3 "$url" -o "$tmp/$asset"
-printf '%s  %s\n' "${digest#sha256:}" "$tmp/$asset" | sha256sum --check
-mkdir "$tmp/extracted"
-tar -xzf "$tmp/$asset" -C "$tmp/extracted" --no-same-owner
-binary="$(find "$tmp/extracted" -type f -name horizon-launcher -print -quit)"
-[[ -n "$binary" && -x "$binary" ]]
-mkdir -p "$HOME/.local/bin" "${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-install -m 755 "$binary" "$HOME/.local/bin/horizon-launcher.new"
-mv -f "$HOME/.local/bin/horizon-launcher.new" "$HOME/.local/bin/horizon-launcher"
-cat > "${XDG_DATA_HOME:-$HOME/.local/share}/applications/horizon-launcher.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Horizon
-Exec="$HOME/.local/bin/horizon-launcher"
-Terminal=false
-Categories=Game;
-EOF
-HORIZON
-)
-
-install_minipc() {
-  install_gnome
-  install_third_party_rpm without-nvidia
-  dnf -y install podman
-  setup_flathub
-  install_flatpak_manifest "$REPO_DIR/packages/flatpak/minipc.txt"
-  configure_minipc_gaming
-  configure_boot
-}
-
-install_nvidia() {
-  bash "$REPO_DIR/scripts/install-nvidia.sh"
-}
-
-configure_boot() {
-  bash "$REPO_DIR/scripts/configure-boot.sh"
-}
-
-install_icons() {
-  bash "$REPO_DIR/scripts/personalize-gnome.sh" icons
-}
-
-configure_gnome() {
-  bash "$REPO_DIR/scripts/personalize-gnome.sh" settings
-}
-
-personalize_gnome() {
-  bash "$REPO_DIR/scripts/personalize-gnome.sh" all
-}
-
-show_help() {
-  cat <<'EOF'
-Uso:
-  sudo ./install.sh [ação]
-
-Ações:
-  gnome        Instala somente o GNOME mínimo
-  repos        Configura NVIDIA (Workstation), Chrome, VS Code e ChatGPT
-  apps         Instala Chrome, VS Code e ChatGPT via RPM
-  flatpaks     Instala Calculadora/Agenda GNOME e aplicativos conhecidos via Flathub
-  minipc       Instala GNOME mínimo, aplicativos, otimizações Intel, Gamescope, Big Picture e boot imediato
-  icons        Instala e ativa o tema de ícones LinuxMidnight
-  settings     Aplica as preferências pessoais do GNOME
-  personalize  Instala LinuxMidnight e aplica as preferências do GNOME
-  nvidia       Instala o driver NVIDIA e prepara o MOK/Secure Boot
-  boot         Oculta o GRUB, define timeout 0 e configura quiet/rhgb conforme o Plymouth
-  all          Instala GNOME mínimo + aplicativos + personalização (não instala NVIDIA nem altera o boot)
-  help         Exibe esta ajuda
-
-Sem argumentos, instala somente o GNOME mínimo.
-EOF
-}
-
-action="${1:-gnome}"
-
-case "$action" in
-  gnome) install_gnome ;;
-  repos) setup_repositories ;;
-  apps) install_third_party_rpm ;;
-  flatpaks) install_flatpaks ;;
-  minipc) install_minipc ;;
   icons) install_icons ;;
   settings) configure_gnome ;;
   personalize) personalize_gnome ;;
