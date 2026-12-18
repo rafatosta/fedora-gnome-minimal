@@ -18,6 +18,13 @@ def install_wrapper():
 set -euo pipefail
 shopt -s nullglob
 
+# flatpak-spawn inherits Steam's sandbox environment. Horizon must use
+# host data/config/cache directories, not Steam's private XDG directories.
+for var in XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME; do
+    case "${!var-}" in
+        "$HOME/.var/app/com.valvesoftware.Steam"|"$HOME/.var/app/com.valvesoftware.Steam/"*) unset "$var" ;;
+    esac
+done
 versions="${XDG_DATA_HOME:-$HOME/.local/share}/horizon-launcher/versions"
 client=""
 for candidate in "$versions"/*/horizon-client; do
@@ -26,6 +33,25 @@ for candidate in "$versions"/*/horizon-client; do
         client="$candidate"
     fi
 done
+
+# Probe the exact host entry point without starting a game during setup.
+if [[ "${1:-}" == --minipc-check ]]; then
+    if [[ -n "$client" ]]; then
+        printf 'OK: Horizon client executable: %s\n' "$client"
+    elif [[ -x "$HOME/.local/bin/horizon-launcher" ]]; then
+        printf 'OK: Launcher available; sign in and prepare the game first.\n'
+    else
+        printf 'ERROR: Horizon launcher and client unavailable.\n' >&2
+        exit 1
+    fi
+    exit 0
+fi
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/minipc"
+mkdir -p "$state_dir"
+exec >>"$state_dir/horizon-launch.log" 2>&1
+printf '\n=== %s ===\n' "$(date -Is)"
+printf 'Horizon client: %s\n' "${client:-not installed; using launcher}"
 
 # Before the game is installed, let the user sign in and prepare it.
 if [[ -z "$client" ]]; then
@@ -140,10 +166,48 @@ def save(path, tree):
     finally:
         tmp.unlink(missing_ok=True)
 
+def verify_host_launch():
+    """Check host execution from Steam's real Flatpak sandbox; never launch a game."""
+    state_dir = home / ".local/state/minipc"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    log = state_dir / "horizon-check.log"
+    env = os.environ.copy()
+    runtime = pathlib.Path("/run/user") / str(os.getuid())
+    if (runtime / "bus").exists():
+        env["XDG_RUNTIME_DIR"] = str(runtime)
+        env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + str(runtime / "bus")
+    if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+        log.write_text("Horizon check deferred: no user D-Bus session; retry at Big Picture startup.\n")
+        print(log.read_text().strip())
+        return
+    command = ["flatpak", "run", "--command=flatpak-spawn",
+               "com.valvesoftware.Steam", "--host", "--directory=/usr/bin",
+               str(exe), "--minipc-check"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True,
+                                errors="replace", env=env, timeout=30)
+        details = result.stdout + result.stderr
+        log.write_text(f"Exit status: {result.returncode}\n{details}")
+        if result.returncode == 0:
+            print(details.strip())
+        else:
+            print(f"Horizon: host execution failed; see {log}")
+            if any(word in details.lower() for word in
+                   ("accessdenied", "access denied", "not allowed", "permission denied",
+                    "org.freedesktop.flatpak", "portal call failed")):
+                print("Check Steam's org.freedesktop.Flatpak session-bus permission.")
+                print("Only if you accept unrestricted host command execution by Steam:")
+                print("flatpak override --user --talk-name=org.freedesktop.Flatpak com.valvesoftware.Steam")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log.write_text(f"Horizon check failed: {error}\n")
+        print(f"Horizon: host check failed; see {log}")
+
+
 def main():
     if not launcher.is_file():
         return
     install_wrapper()
+    verify_host_launch()
     result = subprocess.run(["flatpak", "ps", "--columns=application"], capture_output=True, text=True, check=True)
     if "com.valvesoftware.Steam" in result.stdout.splitlines():
         print("Close Steam; registration will be retried at next Big Picture startup.")
