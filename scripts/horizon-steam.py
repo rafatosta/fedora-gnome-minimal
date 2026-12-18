@@ -8,8 +8,44 @@ import zlib
 import shutil
 
 home = pathlib.Path.home()
-exe = home / ".local/bin/horizon-launcher"
+launcher = home / ".local/bin/horizon-launcher"
+exe = home / ".local/bin/horizon-steam"
 root = home / ".var/app/com.valvesoftware.Steam/.local/share/Steam/userdata"
+
+def install_wrapper():
+    """Keep the Steam target stable across Horizon game updates."""
+    script = r'''#!/usr/bin/env bash
+set -euo pipefail
+shopt -s nullglob
+
+versions="${XDG_DATA_HOME:-$HOME/.local/share}/horizon-launcher/versions"
+client=""
+for candidate in "$versions"/*/horizon-client; do
+    [[ -f "$candidate" && -x "$candidate" ]] || continue
+    if [[ -z "$client" || "$candidate" -nt "$client" ]]; then
+        client="$candidate"
+    fi
+done
+
+# Before the game is installed, let the user sign in and prepare it.
+if [[ -z "$client" ]]; then
+    exec "$HOME/.local/bin/horizon-launcher" "$@"
+fi
+
+cd "$(dirname "$client")"
+exec "$client" "$@"
+'''
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=exe.parent, delete=False, mode="w") as out:
+        tmp = pathlib.Path(out.name)
+        out.write(script)
+        out.flush()
+        os.fchmod(out.fileno(), 0o755)
+    try:
+        os.replace(tmp, exe)
+    finally:
+        tmp.unlink(missing_ok=True)
+
 
 def cstr(data, pos):
     end = data.index(b"\0", pos)
@@ -53,12 +89,22 @@ def register(path):
     shortcuts = tree[0][2]
     target = b'"/usr/bin/flatpak-spawn"'
     args = ('--host "' + str(exe) + '"').encode()
+    old_args = ('--host "' + str(launcher) + '"').encode()
     for kind, _, fields in shortcuts:
         if kind != 0:
             continue
         values = {key.lower(): value for _, key, value in fields}
         if values.get(b"appname", b"").lower() == b"horizon":
-            print("Horizon already registered:", path)
+            if values.get(b"exe") == target and values.get(b"launchoptions") == old_args:
+                # Migrate only the shortcut previously managed by this script.
+                # Keep the app ID, tags, play time and existing artwork.
+                for i, (field_kind, key, value) in enumerate(fields):
+                    if field_kind == 1 and key.lower() == b"launchoptions":
+                        fields[i] = (field_kind, key, args)
+                save(path, tree)
+                print("Horizon shortcut migrated:", path)
+            else:
+                print("Horizon already registered:", path)
             return
     index = max((int(key) for _, key, _ in shortcuts if key.isdigit()), default=-1) + 1
     appid = zlib.crc32(target + b"Horizon") | 0x80000000
@@ -77,6 +123,11 @@ def register(path):
         string("FlatpakAppID", b""), (0, b"tags", [])
     ]
     shortcuts.append((0, str(index).encode(), fields))
+    save(path, tree)
+    print("Horizon registered:", path)
+
+
+def save(path, tree):
     if path.exists():
         shutil.copy2(path, path.with_name("shortcuts.vdf.horizon-backup"))
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
@@ -88,11 +139,11 @@ def register(path):
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
-    print("Horizon registered:", path)
 
 def main():
-    if not exe.is_file():
+    if not launcher.is_file():
         return
+    install_wrapper()
     result = subprocess.run(["flatpak", "ps", "--columns=application"], capture_output=True, text=True, check=True)
     if "com.valvesoftware.Steam" in result.stdout.splitlines():
         print("Close Steam; registration will be retried at next Big Picture startup.")
